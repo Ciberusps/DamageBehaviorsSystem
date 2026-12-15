@@ -6,6 +6,7 @@
 #include "DBSGameplayTags.h"
 #include "DamageBehaviorsComponent.h"
 #include "DamageBehaviorsSystemSettings.h"
+#include "DamageBehaviorsSystemBlueprintLibrary.h"
 #include "DBSPreviewDebugBridge.h"
 #include "Engine/InheritableComponentHandler.h"
 #include "Engine/SCS_Node.h"
@@ -294,20 +295,30 @@ void UANS_InvokeDamageBehavior::NotifyBegin(USkeletalMeshComponent* MeshComp, UA
 	}
 	else
 	{
-		UActorComponent* Component = MeshComp->GetOwner()->GetComponentByClass(UDamageBehaviorsComponent::StaticClass());
-		if (!Component) return;
-	
-		UDamageBehaviorsComponent* DmgBehaviorComponent = StaticCast<UDamageBehaviorsComponent*>(Component);
-		if (!DmgBehaviorComponent) return;
-		
-		if (Tag.IsValid())
-		{
-			DmgBehaviorComponent->InvokeDamageBehaviorByTag(Tag, true, GetDamageBehaviorSourcesList(), Payload);
-		}
-		else
-		{
-			DmgBehaviorComponent->InvokeDamageBehavior(Name, true, GetDamageBehaviorSourcesList(), Payload);
-		}
+		InvokeOnMeshOwner(MeshComp, true);
+	}
+}
+
+void UANS_InvokeDamageBehavior::InvokeOnMeshOwner(USkeletalMeshComponent* MeshComp, bool bShouldActivate) const
+{
+	UDamageBehaviorsComponent* DmgBehaviorComponent = UDamageBehaviorsSystemBlueprintLibrary::FindDamageBehaviorsComponent(MeshComp->GetOwner());
+	if (!DmgBehaviorComponent) return;
+
+	// Tag sources replace the legacy name sources when set
+	if (!TargetSourceTags.IsEmpty())
+	{
+		if (!Tag.IsValid() && Name.IsEmpty()) return;
+		DmgBehaviorComponent->InvokeDamageBehaviorInternal(Tag.IsValid() ? FString() : Name, Tag, bShouldActivate, nullptr, &TargetSourceTags, Payload);
+		return;
+	}
+
+	if (Tag.IsValid())
+	{
+		DmgBehaviorComponent->InvokeDamageBehaviorByTag(Tag, bShouldActivate, GetDamageBehaviorSourcesList(), Payload);
+	}
+	else
+	{
+		DmgBehaviorComponent->InvokeDamageBehavior(Name, bShouldActivate, GetDamageBehaviorSourcesList(), Payload);
 	}
 }
 
@@ -343,20 +354,7 @@ void UANS_InvokeDamageBehavior::NotifyEnd(USkeletalMeshComponent* MeshComp, UAni
     }
 	else
 	{
-		UActorComponent* Component = MeshComp->GetOwner()->GetComponentByClass(UDamageBehaviorsComponent::StaticClass());
-		if (!Component) return;
-	
-		UDamageBehaviorsComponent* DmgBehaviorComponent = StaticCast<UDamageBehaviorsComponent*>(Component);
-		if (!DmgBehaviorComponent) return;
-	
-		if (Tag.IsValid())
-		{
-			DmgBehaviorComponent->InvokeDamageBehaviorByTag(Tag, false, GetDamageBehaviorSourcesList(), Payload);
-		}
-		else
-		{
-			DmgBehaviorComponent->InvokeDamageBehavior(Name, false, GetDamageBehaviorSourcesList(), Payload);
-		}
+		InvokeOnMeshOwner(MeshComp, false);
 	}
 }
 

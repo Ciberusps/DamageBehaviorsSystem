@@ -14,6 +14,29 @@
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(DamageBehavior)
 
+namespace
+{
+	const FDBSHitRegistratorsToActivateSource* FindSourceSelection(
+		const TArray<FDBSHitRegistratorsToActivateSource>& Selections, const FDBSHitRegistratorsSource& Source)
+	{
+		if (Source.SourceTag.IsValid())
+		{
+			if (const FDBSHitRegistratorsToActivateSource* Tagged = Selections.FindByPredicate([&](const FDBSHitRegistratorsToActivateSource& Selection)
+			{
+				return Selection.SourceTag.IsValid() && Selection.SourceTag.MatchesTagExact(Source.SourceTag);
+			})) return Tagged;
+		}
+		return Selections.FindByPredicate([&](const FDBSHitRegistratorsToActivateSource& Selection) { return Selection.MatchesSource(Source); });
+	}
+
+	bool MatchesRegistrator(const FDBSHitRegistratorsToActivateSource& Selection, const UCapsuleHitRegistrator* Registrator)
+	{
+		return !Selection.HitRegistratorTags.IsEmpty()
+			? Registrator->Tags.HasAnyExact(Selection.HitRegistratorTags)
+			: Selection.HitRegistratorsNames.Contains(Registrator->GetName());
+	}
+}
+
 // Registering for tick from the constructor ensures IsInGameThread(), and DamageBehaviors are Instanced
 // subobjects that the async loading thread constructs while streaming their owning actor in.
 // So we start as Never and turn ticking on in Init(), which always runs on the game thread.
@@ -50,21 +73,60 @@ void UDamageBehavior::Init(
     OwnerActor = Owner_In;
 	HitRegistratorsSources = CapsuleHitRegistratorsSources_In;
 
+	BindHitRegistrators();
+}
+
+void UDamageBehavior::BindHitRegistrators()
+{
 	for (const FDBSHitRegistratorsSource& CapsuleHitRegistratorsSource : HitRegistratorsSources)
 	{
 		if (IsValid(CapsuleHitRegistratorsSource.Actor) && CapsuleHitRegistratorsSource.CapsuleHitRegistrators.Num() > 0)
 		{
 			for (UCapsuleHitRegistrator* CapsuleHitRegistrator : CapsuleHitRegistratorsSource.CapsuleHitRegistrators)
 			{
+				if (!IsValid(CapsuleHitRegistrator)) continue;
 				// TODO check that "AddUniqueDynamic" correctly works
 				CapsuleHitRegistrator->OnHitRegistered.AddUniqueDynamic(this, &UDamageBehavior::HandleHitInternally);
-			}	
+			}
 		}
 		else
 		{
 			// TODO: validation failed message
-		}		
-	} 
+		}
+	}
+}
+
+bool UDamageBehavior::RefreshHitRegistratorsSources(const TArray<FDBSHitRegistratorsSource>& CapsuleHitRegistratorsSources_In)
+{
+	// An open window must be closed on exactly the capsules it enabled, so the set is only swapped between windows.
+	if (bIsActive)
+	{
+		return false;
+	}
+
+	TSet<const UCapsuleHitRegistrator*> NewCapsules;
+	for (const FDBSHitRegistratorsSource& Source : CapsuleHitRegistratorsSources_In)
+	{
+		for (const UCapsuleHitRegistrator* Capsule : Source.CapsuleHitRegistrators)
+		{
+			NewCapsules.Add(Capsule);
+		}
+	}
+	// stop listening to capsules that left (e.g. the weapon was unequipped)
+	for (const FDBSHitRegistratorsSource& Source : HitRegistratorsSources)
+	{
+		for (UCapsuleHitRegistrator* Capsule : Source.CapsuleHitRegistrators)
+		{
+			if (IsValid(Capsule) && !NewCapsules.Contains(Capsule))
+			{
+				Capsule->OnHitRegistered.RemoveDynamic(this, &UDamageBehavior::HandleHitInternally);
+			}
+		}
+	}
+
+	HitRegistratorsSources = CapsuleHitRegistratorsSources_In;
+	BindHitRegistrators();
+	return true;
 }
 
 AActor* UDamageBehavior::GetHitTarget_Implementation(
@@ -173,68 +235,74 @@ void UDamageBehavior::SyncSourcesFromSettings()
 	const UDamageBehaviorsSystemSettings* Settings = GetDefault<UDamageBehaviorsSystemSettings>();
     if (!Settings) return;
 
-    // 1) Build the canonical list of source names
-    TArray<FString> DesiredNames = { DEFAULT_DAMAGE_BEHAVIOR_SOURCE };
+    // 1) Build the list of sources known from settings: ThisActor + legacy global evaluators
+    struct FDesiredSource
+    {
+        FString Name;
+        FGameplayTag Tag;
+    };
+    TArray<FDesiredSource> DesiredSources = { { DEFAULT_DAMAGE_BEHAVIOR_SOURCE, DBSGameplayTags::TAG_DamageBehaviors_Source_ThisActor } };
     for (auto& EvalClass : Settings->DamageBehaviorsSourcesEvaluators)
     {
         if (EvalClass)
         {
             if (auto* CDO = EvalClass->GetDefaultObject<UDamageBehaviorsSourceEvaluator>())
             {
-                if (!CDO->SourceName.IsEmpty())
+                const bool bAlreadyListed = DesiredSources.ContainsByPredicate([&](const FDesiredSource& D) { return D.Name == CDO->SourceName; });
+                if (!CDO->SourceName.IsEmpty() && !bAlreadyListed)
                 {
-                    DesiredNames.AddUnique(CDO->SourceName);
+                    DesiredSources.Add({ CDO->SourceName, CDO->SourceTag });
                 }
             }
         }
     }
 
-    // 2) Rebuild the DebugActors array to match DesiredNames exactly
-    bool bChanged = false;
-    TArray<FDBSHitRegistratorsToActivateSource> NewSources = {};
+    // 2) Settings sources first (existing row reused, otherwise a fresh empty row), then every other existing
+    //    row untouched. Nothing is ever dropped: rows for sources that are not in settings (component/preset
+    //    sources, tag-only rows, sources removed from settings) keep their data.
+    const TArray<FDBSHitRegistratorsToActivateSource>& OldSources = HitRegistratorsToActivateBySource;
+    TArray<FDBSHitRegistratorsToActivateSource> NewSources;
+    TArray<bool> bUsed;
+    bUsed.Init(false, OldSources.Num());
 
-    for (const FString& SourceName : DesiredNames)
+    for (const FDesiredSource& Desired : DesiredSources)
     {
-        // find existing entry
-        int32 FoundIdx = HitRegistratorsToActivateBySource.IndexOfByPredicate(
-            [&](const FDBSHitRegistratorsToActivateSource& E)
-            {
-                return E.SourceName == SourceName;
-            });
+        const int32 FoundIdx = OldSources.IndexOfByPredicate([&](const FDBSHitRegistratorsToActivateSource& E)
+        {
+            const int32 Idx = UE_PTRDIFF_TO_INT32(&E - OldSources.GetData());
+            if (bUsed[Idx]) return false;
+            return (!E.SourceName.IsEmpty() && E.SourceName == Desired.Name)
+                || (E.SourceTag.IsValid() && Desired.Tag.IsValid() && E.SourceTag.MatchesTagExact(Desired.Tag));
+        });
 
         if (FoundIdx != INDEX_NONE)
         {
-            // move the old entry into the new array (preserving HitRegistratorsNames)
-            NewSources.Add(MoveTemp(HitRegistratorsToActivateBySource[FoundIdx]));
+            NewSources.Add(OldSources[FoundIdx]);
+            bUsed[FoundIdx] = true;
         }
         else
         {
-            // create a fresh entry
             FDBSHitRegistratorsToActivateSource E;
-            E.SourceName = SourceName;
+            E.SourceName = Desired.Name;
             NewSources.Add(E);
         }
     }
-
-    // detect if anything actually changed (length or order or content pointers)
-    if (NewSources.Num() != HitRegistratorsToActivateBySource.Num())
+    for (int32 i = 0; i < OldSources.Num(); ++i)
     {
-        bChanged = true;
-    }
-    else
-    {
-        for (int32 i = 0; i < NewSources.Num(); ++i)
+        if (!bUsed[i])
         {
-            if (NewSources[i].SourceName != HitRegistratorsToActivateBySource[i].SourceName ||
-                &NewSources[i].HitRegistratorsNames != &HitRegistratorsToActivateBySource[i].HitRegistratorsNames)
-            {
-                bChanged = true;
-                break;
-            }
+            NewSources.Add(OldSources[i]);
         }
     }
 
-    // 3) If changed, apply it
+    // 3) Changed only if a row was added or the order differs - rows are copied, never altered
+    bool bChanged = NewSources.Num() != OldSources.Num();
+    for (int32 i = 0; !bChanged && i < NewSources.Num(); ++i)
+    {
+        bChanged = NewSources[i].SourceName != OldSources[i].SourceName
+            || NewSources[i].SourceTag != OldSources[i].SourceTag;
+    }
+
     if (bChanged)
     {
         Modify();
@@ -349,12 +417,7 @@ void UDamageBehavior::Tick(float DeltaTime)
 
 	for (const FDBSHitRegistratorsSource& CapsuleHitRegistratorsSource : HitRegistratorsSources)
 	{
-		const FDBSHitRegistratorsToActivateSource* HitRegistratorsToActivate = HitRegistratorsToActivateBySource.FindByPredicate(
-			[&](const FDBSHitRegistratorsToActivateSource& Source)
-			{
-				return Source.SourceName == CapsuleHitRegistratorsSource.SourceName;
-			}
-		);
+		const FDBSHitRegistratorsToActivateSource* HitRegistratorsToActivate = FindSourceSelection(HitRegistratorsToActivateBySource, CapsuleHitRegistratorsSource);
 
 		if (!HitRegistratorsToActivate)
 		{
@@ -373,7 +436,7 @@ void UDamageBehavior::Tick(float DeltaTime)
 				continue;
 			}
 
-			if (!HitRegistratorsToActivate->HitRegistratorsNames.Contains(CapsuleHitRegistrator->GetName()))
+			if (!MatchesRegistrator(*HitRegistratorsToActivate, CapsuleHitRegistrator))
 			{
 				continue;
 			}
@@ -410,14 +473,13 @@ void UDamageBehavior::MakeActive_Implementation(bool bShouldActivate, const FIns
 	{
 		if (IsValid(CapsuleHitRegistratorsSource.Actor) && CapsuleHitRegistratorsSource.CapsuleHitRegistrators.Num() > 0)
 		{
-			FDBSHitRegistratorsToActivateSource* HitRegistratorsToActivate = HitRegistratorsToActivateBySource.FindByPredicate([=](const FDBSHitRegistratorsToActivateSource& Source) {
-				return Source.SourceName == CapsuleHitRegistratorsSource.SourceName;
-			});
+			const FDBSHitRegistratorsToActivateSource* HitRegistratorsToActivate = FindSourceSelection(HitRegistratorsToActivateBySource, CapsuleHitRegistratorsSource);
 			if (!HitRegistratorsToActivate) continue;
-			
+
 			for (UCapsuleHitRegistrator* CapsuleHitRegistrator : CapsuleHitRegistratorsSource.CapsuleHitRegistrators)
 			{
-				if (HitRegistratorsToActivate->HitRegistratorsNames.Contains(CapsuleHitRegistrator->GetName()))
+				// the source actor can outlive a capsule (or vice versa) when equipment is destroyed mid-window
+				if (IsValid(CapsuleHitRegistrator) && MatchesRegistrator(*HitRegistratorsToActivate, CapsuleHitRegistrator))
 				{
 					CapsuleHitRegistrator->SetIsHitRegistrationEnabled(bShouldActivate, HitDetectionSettings);
 				}

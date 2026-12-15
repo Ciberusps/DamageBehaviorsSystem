@@ -40,12 +40,28 @@ git submodule update --remote
 > - Blueprint Library
 >   - `UDamageBehaviorsSystemBlueprintLibrary`
 
+### Transition to gameplay tags
+
+Use `InvokeDamageBehaviorByTag` and `GetDamageBehaviorByTag` for new behaviors. Legacy name functions remain available but deprecated; existing `Description` and notify `Name` values are retained and displayed read-only in the editor. Existing writable Blueprint setters for `Description` are retained; the notify state class is const and its properties are Blueprint read-only.
+
+For hit registrators, assign `DamageBehaviors.HitBox.*` tags to each capsule and select `HitRegistratorTags` for a source. If that selection is non-empty, only exact tag matches are used; legacy capsule names are ignored for that source. If it is empty, legacy name matching remains unchanged. The existing animation-editor preview still uses legacy names until the preview is redesigned.
+
+### Source configuration
+
+`ThisActor` is always available as both the legacy name and `DamageBehaviors.Source.ThisActor`. Add other sources using `SourcesPreset` (`UDBSSourcesDataAsset`) and/or `AdditionalSources` on the component; additional entries take priority over preset entries with the same identity. A definition can carry both a source tag and a legacy name, allowing existing string-based calls to address it. Legacy project-settings evaluators remain enabled by default via `bUseLegacyGlobalEvaluators`.
+
+New `UDBSSourceFinder` classes resolve an actor through their class default object; `LegacyEvaluatorClass` can also be used as a CDO-based adapter. Existing global evaluators continue to work. A source actor can implement `UDamageBehaviorsInterface::ResolveDamageBehaviorsComponent` to redirect component lookup; without a usable result, lookup falls back to the actor's component.
+
+Use `InvokeDamageBehaviorByTagFromSources` or the notify's `TargetSourceTags` for tag-based source selection. A nonempty `TargetSourceTags` replaces `TargetSources`; otherwise the existing name-based selection remains in use. Empty source selections target `ThisActor`. When equipment changes during a forwarded window, the end call closes the originally opened behavior; the new equipment is picked up on the next window, not automatically during the current one. Capsule sources are refreshed when a new window opens through the component. Animation-editor preview remains on the legacy path until its redesign.
+
+In a behavior's **Hit Registrators to Activate** row, **Effective Source** lists the component's available sources. Selecting one updates both identifiers without changing the configured hit registrators. A global legacy evaluator with no explicit `SourceTag` also accepts `DamageBehaviors.Source.<SourceName>` if that tag is registered by the project. Repeated End calls for a recorded window do not reach newly equipped actors.
+
 ### `UDamageBehaviorsComponent`
 
 Attach to an actor to host and control `UDamageBehavior` instances.
 
 - **Properties**
-  - `DamageBehaviors` (Instanced): list of behaviors; each has a `Name` used to invoke.
+  - `DamageBehaviors` (Instanced): list of behaviors, identified by gameplay tags.
 
 - **Delegates**
   - `OnHitAnything(DamageBehavior, DamageBehaviorName, HitRegistratorHitResult, CapsuleHitRegistrator, Payload)`
@@ -62,12 +78,12 @@ Usage: Place capsules (`UCapsuleHitRegistrator`) on your actor or its equipment,
 Defines how hits are detected and processed while active.
 
 - **Fields**
-  - `Name`: identifier used by notify/component.
+  - `Tags`: gameplay tags used to identify the behavior. `Description` is the legacy name.
   - `HitDetectionSettings`: `EDamageBehaviorHitDetectionType` = `ByTrace` or `ByEntering`, plus overlap options and collision profile for entering mode.
   - `bAutoHandleDamage`: auto call into your damage pipeline (AI-friendly).
   - `bInvokeDamageBehaviorOnStart`: utility for ability-driven flows.
   - `bAttachEnemiesToCapsuleWhileActive`: optional attach behavior during active window.
-  - `HitRegistrators to Activate`: per-Source list of capsule names to enable.
+  - `HitRegistrators to Activate`: per-source capsule tag selection, with a legacy name fallback.
   - `Comment`: free text.
 
 - **Blueprint Events**
@@ -103,8 +119,9 @@ Hit modes:
 
 Anim notify state to open/close behavior windows.
 
-- `Name`: behavior name to invoke.
-- `TargetSources`: map of SourceName -> enabled; if empty, defaults to `ThisActor`.
+- `Tag`: behavior tag to invoke. `Name` is retained for legacy assets.
+- `TargetSources`: legacy map of SourceName -> enabled; if none are enabled, defaults to `ThisActor`.
+- `TargetSourceTags`: source tags; when nonempty, replaces `TargetSources`.
 - `Payload`: `FInstancedStruct` passed into behavior for custom data.
 
 Editor Preview: in Animation editors the notify can spawn configured DebugActors and draw capsules for fast authoring.
@@ -126,10 +143,10 @@ Project Settings -> `DamageBehaviorsSystemSettings`:
 
 1) Add `UDamageBehaviorsComponent` to your character/weapon blueprint.
 2) Add `UDamageBehavior` entries in `DamageBehaviors` and configure:
-   - Name, HitDetectionSettings
-   - HitRegistrators to Activate per Source (names must match your capsule component names)
+   - Tags and HitDetectionSettings
+   - HitRegistrators to Activate per Source (matching tags, or legacy component names if tags are empty)
 3) Place `UCapsuleHitRegistrator` components on your actor/equipment and set their collision profile.
-4) In your attack montage, add `UANS_InvokeDamageBehavior` spanning the hit window and set `Name` + `TargetSources`.
+4) In your attack montage, add `UANS_InvokeDamageBehavior` spanning the hit window and set `Tag` + `TargetSources`.
 5) Optionally handle `OnHitAnything` on the component or `OnHitRegistered` on the behavior to apply damage/effects.
 
 Tips:

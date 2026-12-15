@@ -41,6 +41,7 @@ public class DBSEditor : ModuleRules
 			{
 				"Projects",
 				"InputCore",
+				"GameplayTags",
 				"EditorFramework",
 				"UnrealEd",
 				"ToolMenus",

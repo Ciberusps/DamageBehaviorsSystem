@@ -3,6 +3,9 @@
 
 #include "DamageBehaviorsSystemBlueprintLibrary.h"
 
+#include "DamageBehaviorsComponent.h"
+#include "DamageBehaviorsInterface.h"
+
 #include UE_INLINE_GENERATED_CPP_BY_NAME(DamageBehaviorsSystemBlueprintLibrary)
 
 AActor* UDamageBehaviorsSystemBlueprintLibrary::GetTopmostAttachedActor(AActor* Actor_In)
@@ -14,4 +17,24 @@ AActor* UDamageBehaviorsSystemBlueprintLibrary::GetTopmostAttachedActor(AActor* 
 		Current = Parent;
 	}
 	return Current;
+}
+
+UDamageBehaviorsComponent* UDamageBehaviorsSystemBlueprintLibrary::FindDamageBehaviorsComponent(AActor* Actor)
+{
+	if (!IsValid(Actor))
+	{
+		return nullptr;
+	}
+
+	// A Blueprint that implements the interface without overriding the function returns null from Execute_,
+	// so null falls through to the plain lookup instead of meaning "no component".
+	if (Actor->GetClass()->ImplementsInterface(UDamageBehaviorsInterface::StaticClass()))
+	{
+		if (UDamageBehaviorsComponent* Component = IDamageBehaviorsInterface::Execute_ResolveDamageBehaviorsComponent(Actor))
+		{
+			return Component;
+		}
+	}
+
+	return Actor->FindComponentByClass<UDamageBehaviorsComponent>();
 }

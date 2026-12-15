@@ -4,6 +4,7 @@
 #include "DamageBehaviorsSource.h"
 
 #include "DamageBehaviorsComponent.h"
+#include "DamageBehaviorsSystemBlueprintLibrary.h"
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(DamageBehaviorsSource)
 
@@ -12,7 +13,11 @@ FDamageBehaviorsSource::FDamageBehaviorsSource(FString SourceName_In, AActor* Ow
 	OwnerActor = OwnerActor_In;
 	SourceName = SourceName_In;
 	Evaluator = Evaluator_In;
-	
+	if (Evaluator)
+	{
+		SourceTag = Evaluator->SourceTag;
+	}
+
 	if (OwnerActor.IsValid())
 	{
 		// AActor* Source = GetSourceActor();
@@ -31,6 +36,15 @@ FDamageBehaviorsSource::FDamageBehaviorsSource(FString SourceName_In, AActor* Ow
 	}
 }
 
+FDamageBehaviorsSource::FDamageBehaviorsSource(const FDBSSourceDef& Def, AActor* OwnerActor_In)
+{
+	OwnerActor = OwnerActor_In;
+	SourceName = Def.LegacySourceName;
+	SourceTag = Def.SourceTag;
+	FinderClass = Def.FinderClass;
+	LegacyEvaluatorClass = Def.FinderClass ? nullptr : Def.LegacyEvaluatorClass;
+}
+
 AActor* UDamageBehaviorsSourceEvaluator::GetActorWithDamageBehaviors_Implementation(AActor* OwnerActor) const
 {
 	return nullptr;
@@ -38,9 +52,18 @@ AActor* UDamageBehaviorsSourceEvaluator::GetActorWithDamageBehaviors_Implementat
 
 AActor* FDamageBehaviorsSource::GetSourceActor() const
 {
+	if (FinderClass)
+	{
+		return OwnerActor.IsValid() ? FinderClass.GetDefaultObject()->FindSource(OwnerActor.Get()) : nullptr;
+	}
+	if (LegacyEvaluatorClass)
+	{
+		return OwnerActor.IsValid() ? LegacyEvaluatorClass.GetDefaultObject()->GetActorWithDamageBehaviors(OwnerActor.Get()) : nullptr;
+	}
+
 	// if no Evaluator for example for "ThisActor" just return OwnerActor
 	if (!Evaluator) return OwnerActor.Get();
-	
+
 	if (!OwnerActor.IsValid()) return nullptr;
 
 	return Evaluator->GetActorWithDamageBehaviors(OwnerActor.Get());
@@ -48,16 +71,5 @@ AActor* FDamageBehaviorsSource::GetSourceActor() const
 
 UDamageBehaviorsComponent* FDamageBehaviorsSource::GetDamageBehaviorsComponent() const
 {
-	UDamageBehaviorsComponent* Result = nullptr;
-
-	AActor* Source = GetSourceActor();
-	if (!Source) return Result;
-
-	Result = Source->FindComponentByClass<UDamageBehaviorsComponent>();
-	if (!Result)
-	{
-		// TODO: validation error
-	}
-	return Result;
-		
+	return UDamageBehaviorsSystemBlueprintLibrary::FindDamageBehaviorsComponent(GetSourceActor());
 }

@@ -57,7 +57,7 @@ public:
 
 	// Name was DEPRECATED use "Tags"
 	// Description должен совпадать с названием атаки в дереве поведения для удобства 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="DamageBehavior", DisplayName="Description (Name DEPRECATED use Tags)")
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="DamageBehavior", DisplayName="Description (Name DEPRECATED use Tags)", meta=(EditCondition="false", DeprecatedProperty, DeprecationMessage="Use Tags instead."))
 	FString Description = "";
 	
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="DamageBehavior", meta=(Categories = "DamageBehaviors"))
@@ -112,6 +112,12 @@ public:
     	AActor* Owner_In,
     	const TArray<FDBSHitRegistratorsSource>& CapsuleHitRegistratorsSources_In = {}
     );
+
+	// Replaces the capsule sources (e.g. after equipment changed). Refused while active - an open window is
+	// always closed on the capsules it was opened with. Returns true when the set was replaced.
+	bool RefreshHitRegistratorsSources(const TArray<FDBSHitRegistratorsSource>& CapsuleHitRegistratorsSources_In);
+
+	bool IsActive() const { return bIsActive; }
 
 	UFUNCTION(BlueprintNativeEvent)
     void MakeActive(bool bShouldActivate, const FInstancedStruct& Payload);
@@ -209,6 +215,8 @@ private:
 
 	UFUNCTION()
     void HandleHitInternally(const FDBSHitRegistratorHitResult& HitRegistratorHitResult, UCapsuleHitRegistrator* CapsuleHitRegistrator);
+
+	void BindHitRegistrators();
 
 	AActor* GetRootAttachedActor(AActor* Actor_In) const;
 

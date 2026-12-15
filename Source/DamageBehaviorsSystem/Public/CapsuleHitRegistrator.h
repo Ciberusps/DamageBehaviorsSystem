@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "DamageBehaviorsSystemTypes.h"
+#include "GameplayTagContainer.h"
 #include "Components/CapsuleComponent.h"
 #include "CapsuleHitRegistrator.generated.h"
 
@@ -42,6 +43,9 @@ class DAMAGEBEHAVIORSSYSTEM_API UCapsuleHitRegistrator : public UCapsuleComponen
 
 public:
     UCapsuleHitRegistrator();
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Melee hit registration", meta=(Categories="DamageBehaviors.HitBox"))
+	FGameplayTagContainer Tags;
 
 	UPROPERTY(BlueprintAssignable)
     FOnHitRegistered OnHitRegistered;

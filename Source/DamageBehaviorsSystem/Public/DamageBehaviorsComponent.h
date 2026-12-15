@@ -13,8 +13,21 @@
 
 class UCapsuleHitRegistrator;
 class UCapsuleHitRegistratorUDamageBehavior;
+class UDBSSourcesDataAsset;
 
 DECLARE_LOG_CATEGORY_EXTERN(LogDamageBehaviorsSystem, Log, All);
+
+// Window opened on another source's component. Closing it targets the same behavior even if the source actor
+// changed in between (e.g. the weapon was swapped mid-attack), instead of re-resolving the source.
+struct FDBSActiveForward
+{
+	FString Key;
+	TWeakObjectPtr<UDamageBehavior> Behavior;
+	FString SourceKey;
+	FString BehaviorName;
+	FGameplayTagContainer BehaviorTags;
+	bool bClosed = false;
+};
 
 // TODO: add "Tags" or just get them from DamageBehavior?
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_FiveParams(FDamageBehaviorOnProcessedHit,
@@ -73,6 +86,18 @@ public:
 	)
 	TArray<TObjectPtr<UDamageBehavior>> DamageBehaviorsList;
 
+	// Shared set of sources (e.g. "Player hands"). ThisActor is always available and is not listed here.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="DamageBehaviorsComponent|Sources")
+	TObjectPtr<UDBSSourcesDataAsset> SourcesPreset;
+
+	// Sources declared on this component. Win over SourcesPreset entries with the same identity.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="DamageBehaviorsComponent|Sources", meta=(TitleProperty="SourceTag"))
+	TArray<FDBSSourceDef> AdditionalSources;
+
+	// LEGACY: also use the evaluators from DamageBehaviorsSystemSettings, for identities not declared above.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="DamageBehaviorsComponent|Sources")
+	bool bUseLegacyGlobalEvaluators = true;
+
     UFUNCTION(BlueprintCallable, BlueprintNativeEvent)
     AActor* GetOwningActor() const;
     virtual AActor* GetOwningActor_Implementation() const;
@@ -107,6 +132,32 @@ public:
 		const TArray<FString>& DamageBehaviorsSourcesToUse,
 		const FInstancedStruct& Payload
 	);
+
+	// Same as InvokeDamageBehaviorByTag, but sources are addressed by tag. Empty SourceTags = ThisActor.
+	UFUNCTION(BlueprintCallable, meta=(AutoCreateRefTerm="SourceTags,Payload"))
+	void InvokeDamageBehaviorByTagFromSources(
+		UPARAM(meta=(Categories="DamageBehaviors")) const FGameplayTag DamageBehaviorTag,
+		const bool bShouldActivate,
+		UPARAM(meta=(Categories="DamageBehaviors.Source")) const FGameplayTagContainer& SourceTags,
+		const FInstancedStruct& Payload
+	);
+
+	// Shared implementation of every Invoke variant. The behavior is identified by DamageBehaviorTag when valid,
+	// otherwise by the legacy DamageBehaviorName; sources by legacy names and/or tags (none given = ThisActor).
+	void InvokeDamageBehaviorInternal(
+		const FString& DamageBehaviorName,
+		const FGameplayTag& DamageBehaviorTag,
+		bool bShouldActivate,
+		const TArray<FString>* SourceNames,
+		const FGameplayTagContainer* SourceTags,
+		const FInstancedStruct& Payload
+	);
+
+	// Sources resolved in Init: ThisActor, AdditionalSources, SourcesPreset, then legacy global evaluators.
+	const TArray<FDamageBehaviorsSource>& GetEffectiveSources() const { return DamageBehaviorsSources; }
+
+	// Authored identities, available before Init and on Blueprint defaults. Does not resolve actors.
+	TArray<FDamageBehaviorsSource> BuildEffectiveSourceDefinitions() const;
     
     UFUNCTION(BlueprintCallable)
     const TArray<UDamageBehavior*>& GetDamageBehaviors() const { return DamageBehaviorsList; };
@@ -149,7 +200,21 @@ private:
 
 	UFUNCTION()
 	void PrepareDamageBehaviorsSources();
-	
+	TArray<FDamageBehaviorsSource> BuildSourceDefinitions(bool bUseEvaluatorInstances) const;
+
+	// Capsules of every effective source, resolved now (the equipped weapon may have changed since BeginPlay).
+	TArray<FDBSHitRegistratorsSource> BuildHitRegistratorsSources() const;
+
+	const FDamageBehaviorsSource* FindSourceByName(const FString& SourceName) const;
+	const FDamageBehaviorsSource* FindSourceByTag(const FGameplayTag& SourceTag) const;
+
+	void InvokeOnThisActor(const FString& DamageBehaviorName, const FGameplayTag& DamageBehaviorTag, bool bShouldActivate, const FInstancedStruct& Payload);
+	void InvokeOnSource(const FDamageBehaviorsSource& Source, const FString& DamageBehaviorName, const FGameplayTag& DamageBehaviorTag, bool bShouldActivate, const FInstancedStruct& Payload);
+
+	TArray<FDBSActiveForward> ActiveForwards;
+
+	bool bSourcesInitialized = false;
+
     UFUNCTION()
     TMap<FString, UCapsuleHitRegistrator*> FindCapsuleHitRegistrators(AActor* Actor) const;
 

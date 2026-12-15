@@ -120,15 +120,20 @@ public:
 	virtual void NotifyEnd(USkeletalMeshComponent* MeshComp, UAnimSequenceBase* Animation, const FAnimNotifyEventReference& EventReference) override;
 
 	// DEPRECATED use Tag
-	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category="Default", DisplayName="Name (DEPRECATED use Tag)")
+	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category="Default", DisplayName="Name (DEPRECATED use Tag)", meta=(EditCondition="false", DeprecatedProperty, DeprecationMessage="Use Tag instead."))
 	FString Name = FString("DmgBehDefault");
 
 	// Use this field in ANS (single tag)
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Default", meta=(Categories = "DamageBehaviors"))
 	FGameplayTag Tag;
 
+	// LEGACY: sources by name. Used when TargetSourceTags is empty.
 	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category="Default")
 	TMap<FString, bool> TargetSources;
+
+	// Sources by tag. When not empty, it replaces TargetSources.
+	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category="Default", meta=(Categories="DamageBehaviors.Source"))
+	FGameplayTagContainer TargetSourceTags;
 
 	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category="Default")
 	FInstancedStruct Payload;
@@ -145,6 +150,8 @@ private:
 	void DrawCapsules(UWorld* WorldContextObject, USkeletalMeshComponent* MeshComp);
 
 	TArray<FString> GetDamageBehaviorSourcesList() const;
+
+	void InvokeOnMeshOwner(USkeletalMeshComponent* MeshComp, bool bShouldActivate) const;
 
 	void ApplyLegacyMigration();
 };
